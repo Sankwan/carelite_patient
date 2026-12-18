@@ -306,6 +306,7 @@ void _registerDependencies(AppPreferences preferences) {
     (consultation, _) => RecordDetailBloc(
       recordsRepository: getIt<RecordsRepository>(),
       consultation: consultation,
+      changes: live().notificationsChanged,
     ),
   );
 

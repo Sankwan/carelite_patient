@@ -2,11 +2,13 @@ import 'package:dio/dio.dart';
 
 import '../../../core/network/api/api_client.dart';
 import '../../../core/network/api/api_contract.dart';
+import '../../../core/network/api/drf_error.dart';
 import '../../../core/network/failure.dart';
 import '../../../core/utils/result.dart';
 import '../domain/clinical_note.dart';
 import '../domain/consultation.dart';
 import '../domain/discharge_summary.dart';
+import '../domain/facility_option.dart';
 import '../domain/investigation.dart';
 import '../domain/medical_record.dart';
 import '../domain/prescription.dart';
@@ -105,6 +107,78 @@ class DjangoRecordsRepository implements RecordsRepository {
           'Could not read this record (${e.runtimeType}).',
         ));
       }
+    } on DioException catch (_) {
+      return const Result.err(NetworkFailure());
+    }
+  }
+
+  @override
+  Future<Result<List<FacilityOption>>> fetchTestOptions(
+    Investigation investigation,
+  ) =>
+      _options(
+        investigation.isImaging ? 'IMAGING' : 'LAB',
+        (rows) => FacilityOption.forTest(rows, investigation.testName),
+      );
+
+  @override
+  Future<Result<PharmacyOptions>> fetchPharmacyOptions(
+    Prescription prescription, {
+    bool wider = false,
+  }) async {
+    try {
+      final response = await _client.get(
+        ApiContract.pharmacyOptions(prescription.id),
+        query: wider ? const {'wider': '1'} : null,
+      );
+      if (response.statusCode != 200 || response.data is! Map) {
+        return Result.err(ValidationFailure(drfMessage(response.data)));
+      }
+      return Result.ok(PharmacyOptions.fromDjangoJson(
+        (response.data as Map).cast<String, dynamic>(),
+      ));
+    } on DioException catch (_) {
+      return const Result.err(NetworkFailure());
+    }
+  }
+
+  Future<Result<List<FacilityOption>>> _options(
+    String type,
+    List<FacilityOption> Function(List<Map<String, dynamic>> rows) pick,
+  ) async {
+    try {
+      final response = await _client
+          .getAllPages(ApiContract.facilities, query: {'type': type});
+      if (response.statusCode != 200) return const Result.err(NetworkFailure());
+      return Result.ok(pick(_rowsFrom(response)));
+    } on DioException catch (_) {
+      return const Result.err(NetworkFailure());
+    }
+  }
+
+  @override
+  Future<Result<void>> chooseFacility({
+    required OrderKind kind,
+    required String orderId,
+    required String facilityId,
+    bool wider = false,
+    bool acceptPartial = false,
+  }) async {
+    try {
+      final response = await _client.post(
+        kind == OrderKind.test
+            ? ApiContract.investigationAssign(orderId)
+            : ApiContract.prescriptionAssignPharmacy(orderId),
+        data: {
+          'facility_id': int.parse(facilityId),
+          if (kind == OrderKind.prescription) ...{
+            'wider': wider,
+            'accept_partial': acceptPartial,
+          },
+        },
+      );
+      if (response.statusCode == 200) return const Result.ok(null);
+      return Result.err(ValidationFailure(drfMessage(response.data)));
     } on DioException catch (_) {
       return const Result.err(NetworkFailure());
     }

@@ -123,10 +123,14 @@ class NotificationsPage extends StatelessWidget {
       NotificationType.consultationCompleted => 'View summary',
       NotificationType.appointmentMissed => 'Book again',
       NotificationType.callMissed => 'Go to appointment',
-      // Only an access-request GENERIC has somewhere to go; others (none
-      // today) fall through to null.
+      // A GENERIC goes wherever its payload points, or nowhere.
       NotificationType.generic =>
-        notification.accessRequestId != null ? 'Review request' : null,
+        notification.accessRequestId != null
+            ? 'Review request'
+            : notification.consultationId != null
+                ? 'Open record'
+                : null,
+      NotificationType.orderUpdate => 'Open record',
     };
   }
 
@@ -137,6 +141,7 @@ class NotificationsPage extends StatelessWidget {
     // crashes the navigator with a duplicate page key.
     switch (notification.type) {
       case NotificationType.resultReady:
+      case NotificationType.orderUpdate:
       case NotificationType.consultationCompleted:
         _openRecord(context, notification.consultationId);
       case NotificationType.appointmentConfirmed:
@@ -156,6 +161,8 @@ class NotificationsPage extends StatelessWidget {
           Navigator.of(context, rootNavigator: true).push<void>(
             MaterialPageRoute<void>(builder: (_) => const RecordAccessPage()),
           );
+        } else if (notification.consultationId != null) {
+          _openRecord(context, notification.consultationId);
         }
       case NotificationType.payment:
         break;

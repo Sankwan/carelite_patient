@@ -118,6 +118,14 @@ abstract final class ApiContract {
   static String consultationInvestigations(String id) =>
       '/api/consultations/$id/investigations/';
 
+  // The patient's choice of where an order goes.
+  static String investigationAssign(String id) =>
+      '/api/investigations/$id/assign/';
+  static String pharmacyOptions(String id) =>
+      '/api/prescriptions/$id/pharmacy-options/';
+  static String prescriptionAssignPharmacy(String id) =>
+      '/api/prescriptions/$id/assign-pharmacy/';
+
   // --- Facilities & the generic geo-matcher (facilities app) ----------
   //
   // There is no clinician equivalent of this: ClinicianProfile carries no

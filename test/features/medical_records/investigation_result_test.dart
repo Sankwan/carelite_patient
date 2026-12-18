@@ -39,6 +39,33 @@ void main() {
     expect(i.attachments.single.isPdf, isTrue);
   });
 
+  test('a result still with the clinician is not called ready', () {
+    Investigation read(Map<String, dynamic> extra) => Investigation.fromDjangoJson(
+        {'id': 10, 'test_name': 'FBC', 'status': 'RESULT_UPLOADED', 'result': null, ...extra});
+    final waiting = read({'release_status': 'PENDING_REVIEW'});
+    expect(waiting.isVisibleToPatient, isFalse);
+    expect(waiting.statusLabel, 'With your clinician');
+    expect(read({'release_status': 'RELEASED'}).statusLabel, 'Result ready');
+  });
+
+  test('a facility is chosen once, unless it turns the order down', () {
+    Investigation read(Map<String, dynamic> extra) => Investigation.fromDjangoJson(
+        {'id': 11, 'test_name': 'FBC', 'status': 'REQUESTED', ...extra});
+    const lab = {'id': 1, 'name': 'Circle Diagnostics'};
+    expect(read({}).canChooseFacility, isTrue);
+    final sent = read({'assigned_facility': lab, 'visit_code': 'K7M2QP'});
+    expect(sent.canChooseFacility, isFalse);
+    expect(sent.visitCode, 'K7M2QP');
+    final refused = read({
+      'assigned_facility': lab,
+      'rejected_at': '2026-11-29T20:00:00Z',
+      'rejection_reason': 'Analyser down',
+    });
+    expect(refused.canChooseFacility, isTrue);
+    expect(refused.rejectionReason, 'Analyser down');
+    expect(read({'status': 'ACCEPTED', 'assigned_facility': lab}).canChooseFacility, isFalse);
+  });
+
   test('a bare /media/ path is not offered as an attachment', () {
     final i = Investigation.fromDjangoJson(const {
       'id': 9,

@@ -130,6 +130,9 @@ class Investigation extends Equatable {
     this.attachments = const [],
     this.release = ResultRelease.released,
     this.isSensitive = false,
+    this.visitCode = '',
+    this.isCheckedIn = false,
+    this.rejectionReason = '',
   });
 
   factory Investigation.fromDjangoJson(Map<String, dynamic> row) {
@@ -177,6 +180,9 @@ class Investigation extends Equatable {
         _ => ResultRelease.released,
       },
       isSensitive: row['is_sensitive'] == true,
+      visitCode: row['visit_code'] as String? ?? '',
+      isCheckedIn: row['checked_in_at'] != null,
+      rejectionReason: row['rejected_at'] == null ? '' : row['rejection_reason'] as String? ?? '',
     );
   }
 
@@ -198,6 +204,35 @@ class Investigation extends Equatable {
 
   /// Asks for the fingerprint or PIN every time it is opened.
   final bool isSensitive;
+
+  /// Shown at the counter. Blank once checked in, or if the facility
+  /// turned the order down.
+  final String visitCode;
+  final bool isCheckedIn;
+
+  /// Why the chosen facility couldn't take it; blank unless it did.
+  final String rejectionReason;
+
+  /// Nowhere chosen yet, or the chosen place turned it down.
+  bool get canChooseFacility =>
+      status == InvestigationStatus.requested &&
+      (facility == null || rejectionReason.isNotEmpty);
+
+  /// The order's progress in the patient's words. A result that's still
+  /// with the clinician isn't "ready" yet.
+  String get statusLabel {
+    if (rejectionReason.isNotEmpty) return 'Choose another place';
+    return switch (status) {
+      InvestigationStatus.requested when facility == null => 'Choose a place',
+      InvestigationStatus.requested => 'Sent',
+      InvestigationStatus.accepted when isCheckedIn => 'Checked in',
+      InvestigationStatus.accepted => 'Confirmed',
+      InvestigationStatus.sampleDone when isImaging => 'Scan done',
+      InvestigationStatus.resultUploaded when !isVisibleToPatient =>
+        'With your clinician',
+      _ => status.label,
+    };
+  }
 
   bool get hasResult =>
       (resultText != null && resultText!.trim().isNotEmpty) ||
@@ -236,5 +271,8 @@ class Investigation extends Equatable {
         attachments,
         release,
         isSensitive,
+        visitCode,
+        isCheckedIn,
+        rejectionReason,
       ];
 }

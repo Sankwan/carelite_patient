@@ -7,6 +7,9 @@ import '../../config/env.dart';
 import 'api_contract.dart';
 import 'token_store.dart';
 
+/// How an attempt to renew the session ended.
+enum _Refresh { renewed, rejected, unavailable }
+
 /// Thin Dio wrapper that attaches the access token and transparently
 /// refreshes it once on a 401.
 ///
@@ -43,13 +46,24 @@ class ApiClient {
             return handler.next(response);
           }
 
-          // One refresh attempt, then give up. Retrying repeatedly on a dead
-          // refresh token would loop the user through silent failures.
-          final refreshed = await _refreshAccessToken();
-          if (!refreshed) {
-            await _tokenStore.clear();
-            _sessionExpired.add(null);
-            return handler.next(response);
+          // Another request may have renewed the session while this one was
+          // in flight. If so, its 401 is about the old token: just resend.
+          final sent = response.requestOptions.headers['Authorization'];
+          final current = await _tokenStore.readAccess();
+          if (current == null || sent == 'Bearer $current') {
+            switch (await _refreshAccessToken()) {
+              case _Refresh.renewed:
+                break;
+              case _Refresh.rejected:
+                // Only the server saying so ends a session.
+                await _tokenStore.clear();
+                _sessionExpired.add(null);
+                return handler.next(response);
+              case _Refresh.unavailable:
+                // Offline or a server fault: keep the session and let this
+                // request fail, so the next one can try again.
+                return handler.next(response);
+            }
           }
 
           try {
@@ -95,21 +109,34 @@ class ApiClient {
   Future<Response<dynamic>> patch(String path, {Object? data}) =>
       _dio.patch<dynamic>(path, data: data);
 
-  Future<bool> _refreshAccessToken() async {
-    final refresh = await _tokenStore.readRefresh();
-    if (refresh == null) return false;
+  Future<_Refresh>? _refreshing;
 
+  /// Refresh tokens work once, so requests that expire together must share
+  /// one refresh. Separate ones would use a token the first had already
+  /// replaced, and that failure would sign the user out.
+  Future<_Refresh> _refreshAccessToken() =>
+      _refreshing ??= _renew().whenComplete(() => _refreshing = null);
+
+  Future<_Refresh> _renew() async {
     try {
+      final refresh = await _tokenStore.readRefresh();
+      if (refresh == null) return _Refresh.rejected;
+
       final response = await _dio.post<dynamic>(
         ApiContract.tokenRefresh,
         data: {ApiContract.refreshTokenKey: refresh},
         options: unauthenticated,
       );
+      if (response.statusCode == 400 || response.statusCode == 401) {
+        return _Refresh.rejected;
+      }
       final body = response.data;
-      if (response.statusCode != 200 || body is! Map) return false;
+      if (response.statusCode != 200 || body is! Map) {
+        return _Refresh.unavailable;
+      }
 
       final access = body[ApiContract.accessTokenKey] as String?;
-      if (access == null) return false;
+      if (access == null) return _Refresh.unavailable;
 
       // Rotate-on-refresh is enabled server-side, so a new refresh token may
       // come back with it; persist it or the next refresh uses a dead one.
@@ -119,10 +146,10 @@ class ApiClient {
       } else {
         await _tokenStore.saveAccess(access);
       }
-      return true;
+      return _Refresh.renewed;
     } catch (error) {
       _log.warning('Token refresh failed', error);
-      return false;
+      return _Refresh.unavailable;
     }
   }
 }

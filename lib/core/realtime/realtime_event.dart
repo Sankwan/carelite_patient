@@ -18,6 +18,7 @@ sealed class RealtimeEvent extends Equatable {
         ),
       'message' when data['conversation_id'] != null =>
         RealtimeMessageArrived('${data['conversation_id']}'),
+      'appointment' => const RealtimeAppointmentChanged(),
       'notification' => RealtimeNotification(
           id: '${data['id'] ?? ''}',
           type: '${data['type'] ?? ''}',
@@ -40,6 +41,11 @@ sealed class RealtimeEvent extends Equatable {
 /// "reload what you show".
 final class RealtimeReconnected extends RealtimeEvent {
   const RealtimeReconnected();
+}
+
+/// A visit started, finished or moved on. Only a nudge to reload.
+final class RealtimeAppointmentChanged extends RealtimeEvent {
+  const RealtimeAppointmentChanged();
 }
 
 final class RealtimeCallChanged extends RealtimeEvent {

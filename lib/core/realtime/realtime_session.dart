@@ -69,7 +69,7 @@ class RealtimeSession with WidgetsBindingObserver {
 
   void _onEvent(RealtimeEvent event) {
     final appointmentsMoved = switch (event) {
-      RealtimeReconnected() => true,
+      RealtimeReconnected() || RealtimeAppointmentChanged() => true,
       RealtimeNotification(:final type) => appointmentTypes.contains(type),
       _ => false,
     };

@@ -18,6 +18,7 @@ enum NotificationType {
   appointmentMissed('Missed appointment'),
   callMissed('Missed call'),
   resultReady('Result ready'),
+  orderUpdate('Order update'),
   newMessage('New message'),
   payment('Payment'),
   generic('Notification');
@@ -117,6 +118,12 @@ class AppNotification extends Equatable {
         'APPOINTMENT_MISSED' => NotificationType.appointmentMissed,
         'CALL_MISSED' => NotificationType.callMissed,
         'RESULT_READY' => NotificationType.resultReady,
+        'ORDER_CONFIRMED' ||
+        'ORDER_CANCELLED' ||
+        'READY_FOR_COLLECTION' ||
+        'OUT_FOR_DELIVERY' ||
+        'ORDER_COMPLETED' =>
+          NotificationType.orderUpdate,
         'NEW_MESSAGE' => NotificationType.newMessage,
         'PAYMENT' => NotificationType.payment,
         _ => NotificationType.generic,

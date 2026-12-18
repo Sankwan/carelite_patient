@@ -10,6 +10,8 @@ class PrescriptionItem extends Equatable {
     this.frequency = '',
     this.duration = '',
     this.notes = '',
+    this.isSupplied = true,
+    this.quantity,
   });
 
   factory PrescriptionItem.fromDjangoJson(Map<String, dynamic> row) {
@@ -19,6 +21,8 @@ class PrescriptionItem extends Equatable {
       frequency: row['frequency'] as String? ?? '',
       duration: row['duration'] as String? ?? '',
       notes: row['notes'] as String? ?? '',
+      isSupplied: row['in_stock'] as bool? ?? true,
+      quantity: row['quantity'] as int?,
     );
   }
 
@@ -28,14 +32,51 @@ class PrescriptionItem extends Equatable {
   final String duration;
   final String notes;
 
+  /// False once the pharmacy says it can't supply this one.
+  final bool isSupplied;
+  final int? quantity;
+
   /// "500mg · twice daily · 5 days", skipping whatever is blank so the line
   /// never reads "· ·".
-  String get instructions => [dosage, frequency, duration]
+  String get instructions => [
+        dosage,
+        frequency,
+        duration,
+        if (quantity != null) 'Quantity $quantity',
+      ]
       .where((p) => p.trim().isNotEmpty)
       .join(' · ');
 
   @override
-  List<Object?> get props => [drugName, dosage, frequency, duration, notes];
+  List<Object?> get props => [drugName, dosage, frequency, duration, notes, isSupplied, quantity];
+}
+
+/// Where a prescription stands at the pharmacy. A value the app doesn't
+/// know reads as [unknown], which offers no action.
+enum PrescriptionStatus {
+  issued('Choose a pharmacy'),
+  received('Sent to the pharmacy'),
+  preparing('Being prepared'),
+  ready('Ready'),
+  outForDelivery('On its way'),
+  completed('Received'),
+  cancelled('Choose another pharmacy'),
+  unknown('');
+
+  const PrescriptionStatus(this.label);
+
+  final String label;
+
+  static PrescriptionStatus from(Object? value) => switch (value) {
+        'ISSUED' => issued,
+        'RECEIVED' => received,
+        'PREPARING' => preparing,
+        'READY' => ready,
+        'OUT_FOR_DELIVERY' => outForDelivery,
+        'COMPLETED' => completed,
+        'CANCELLED' => cancelled,
+        _ => unknown,
+      };
 }
 
 /// A signed prescription, optionally routed to a pharmacy.
@@ -46,6 +87,9 @@ class Prescription extends Equatable {
     this.items = const [],
     this.pharmacy,
     this.signedAt,
+    this.status = PrescriptionStatus.unknown,
+    this.collectionCode = '',
+    this.cancelReason = '',
   });
 
   factory Prescription.fromDjangoJson(Map<String, dynamic> row) {
@@ -62,6 +106,9 @@ class Prescription extends Equatable {
         row['assigned_pharmacy'] as Map<String, dynamic>?,
       ),
       signedAt: DateTime.tryParse(row['signed_at'] as String? ?? '')?.toLocal(),
+      status: PrescriptionStatus.from(row['status']),
+      collectionCode: row['collection_code'] as String? ?? '',
+      cancelReason: row['cancel_reason'] as String? ?? '',
     );
   }
 
@@ -74,7 +121,25 @@ class Prescription extends Equatable {
   final CareFacility? pharmacy;
 
   final DateTime? signedAt;
+  final PrescriptionStatus status;
+
+  /// Read out when collecting. Blank once it's handed over or cancelled.
+  final String collectionCode;
+  final String cancelReason;
+
+  bool get canChoosePharmacy =>
+      status == PrescriptionStatus.issued ||
+      status == PrescriptionStatus.cancelled;
 
   @override
-  List<Object?> get props => [id, prescriberName, items, pharmacy, signedAt];
+  List<Object?> get props => [
+        id,
+        prescriberName,
+        items,
+        pharmacy,
+        signedAt,
+        status,
+        collectionCode,
+        cancelReason,
+      ];
 }

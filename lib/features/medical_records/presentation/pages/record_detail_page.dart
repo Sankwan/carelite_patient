@@ -10,12 +10,17 @@ import '../../../../core/security/record_lock.dart';
 import '../../../../core/security/record_lock_gate.dart';
 import '../../../../core/utils/external_launcher.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../data/records_repository.dart';
 import '../../domain/consultation.dart';
+import '../../domain/facility_option.dart';
 import '../../domain/investigation.dart';
 import '../../domain/medical_record.dart';
+import '../../domain/prescription.dart';
 import '../bloc/records_bloc.dart';
 import '../bloc/records_event.dart';
 import '../bloc/records_state.dart';
+import '../widgets/choose_facility_sheet.dart';
+import '../widgets/choose_pharmacy_sheet.dart';
 import '../widgets/facility_card.dart';
 import '../widgets/record_section.dart';
 
@@ -216,6 +221,12 @@ class _Prescriptions extends StatelessWidget {
                   ),
                   if (item.instructions.isNotEmpty)
                     Text(item.instructions, style: AppTextStyles.bodyMuted),
+                  if (!item.isSupplied)
+                    Text(
+                      'The pharmacy can’t supply this. Ask your clinician what to do.',
+                      style: AppTextStyles.caption
+                          .copyWith(color: AppColors.error),
+                    ),
                   if (item.notes.trim().isNotEmpty)
                     Text(item.notes, style: AppTextStyles.caption),
                 ],
@@ -226,7 +237,52 @@ class _Prescriptions extends StatelessWidget {
               'Prescribed by ${prescription.prescriberName}',
               style: AppTextStyles.caption,
             ),
-          if (prescription.pharmacy != null)
+          if (prescription.status.label.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                prescription.status.label,
+                style: AppTextStyles.body.copyWith(
+                  color: AppColors.tealText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          if (prescription.cancelReason.isNotEmpty)
+            Text(
+              '${prescription.pharmacy?.name ?? 'The pharmacy'} couldn’t fill '
+              'this: ${prescription.cancelReason}',
+              style: AppTextStyles.bodyMuted,
+            ),
+          if (prescription.collectionCode.isNotEmpty)
+            _CodeCard(
+              label: 'Collection code',
+              code: prescription.collectionCode,
+              hint: prescription.status == PrescriptionStatus.ready
+                  ? 'Read this out when you collect your medicine.'
+                  : 'Keep this private. You’ll need it when your medicine is ready.',
+            ),
+          if (prescription.canChoosePharmacy)
+            _ChooseButton(
+              label: 'Choose a pharmacy',
+              choose: (context) async {
+                final choice = await ChoosePharmacySheet.show(
+                  context,
+                  load: ({bool wider = false}) => getIt<RecordsRepository>()
+                      .fetchPharmacyOptions(prescription, wider: wider),
+                );
+                return choice == null
+                    ? null
+                    : RecordFacilityChosen(
+                        kind: OrderKind.prescription,
+                        orderId: prescription.id,
+                        facilityId: choice.pharmacy.id,
+                        wider: choice.wider,
+                        acceptPartial: choice.acceptPartial,
+                      );
+              },
+            ),
+          if (prescription.pharmacy != null && !prescription.canChoosePharmacy)
             FacilityCard(
               heading: 'Collect from',
               facility: prescription.pharmacy!,
@@ -293,10 +349,12 @@ class _InvestigationEntryState extends State<_InvestigationEntry> {
               ),
             ),
             Text(
-              investigation.status.label,
+              investigation.statusLabel,
               style: AppTextStyles.caption.copyWith(
                 color:
-                    investigation.status == InvestigationStatus.resultUploaded
+                    investigation.status ==
+                                InvestigationStatus.resultUploaded &&
+                            investigation.isVisibleToPatient
                         ? AppColors.success
                         : AppColors.muted,
                 fontWeight: FontWeight.w600,
@@ -306,12 +364,47 @@ class _InvestigationEntryState extends State<_InvestigationEntry> {
         ),
         if (investigation.reason.trim().isNotEmpty)
           Text(investigation.reason, style: AppTextStyles.bodyMuted),
-        if (investigation.facility != null)
+        if (investigation.rejectionReason.isNotEmpty)
+          Text(
+            '${investigation.facility?.name ?? 'The facility'} couldn’t take '
+            'this: ${investigation.rejectionReason}',
+            style: AppTextStyles.bodyMuted,
+          ),
+        if (investigation.visitCode.isNotEmpty)
+          _CodeCard(
+            label: 'Visit code',
+            code: investigation.visitCode,
+            hint: investigation.status == InvestigationStatus.accepted
+                ? 'Read this out when you arrive.'
+                : 'Keep this private. Wait for the facility to confirm before you go.',
+          ),
+        if (investigation.canChooseFacility)
+          _ChooseButton(
+            label: investigation.isImaging
+                ? 'Choose where to have your scan'
+                : 'Choose a lab',
+            choose: (context) async {
+              final chosen = await ChooseFacilitySheet.show(
+                context,
+                load: () =>
+                    getIt<RecordsRepository>().fetchTestOptions(investigation),
+              );
+              return chosen == null
+                  ? null
+                  : RecordFacilityChosen(
+                      kind: OrderKind.test,
+                      orderId: investigation.id,
+                      facilityId: chosen.id,
+                    );
+            },
+          ),
+        if (investigation.facility != null && !investigation.canChooseFacility)
           FacilityCard(
             heading: investigation.isImaging ? 'Scan at' : 'Test at',
             facility: investigation.facility!,
           ),
-        if (investigation.hasResult) ...[
+        if (investigation.hasResult ||
+            !investigation.isVisibleToPatient) ...[
           const SizedBox(height: AppSpacing.sm),
           ..._result(context, investigation),
         ],
@@ -388,6 +481,65 @@ class _InvestigationEntryState extends State<_InvestigationEntry> {
           ),
         ),
     ];
+  }
+}
+
+/// A code the patient reads out at the counter. Only they can see it.
+class _CodeCard extends StatelessWidget {
+  const _CodeCard({required this.label, required this.code, required this.hint});
+
+  final String label;
+  final String code;
+  final String hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: AppSpacing.sm),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.lightTealTint,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: AppTextStyles.caption),
+          Text(code, style: AppTextStyles.h1.copyWith(letterSpacing: 4)),
+          Text(hint, style: AppTextStyles.caption),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChooseButton extends StatelessWidget {
+  const _ChooseButton({required this.label, required this.choose});
+
+  final String label;
+
+  /// Opens the options and returns the patient's choice, or null.
+  final Future<RecordFacilityChosen?> Function(BuildContext context) choose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.navy,
+          foregroundColor: AppColors.white,
+          minimumSize: const Size.fromHeight(AppSpacing.touchTarget),
+        ),
+        onPressed: () async {
+          final bloc = context.read<RecordDetailBloc>();
+          final chosen = await choose(context);
+          if (chosen != null && !bloc.isClosed) bloc.add(chosen);
+        },
+        child: Text(label),
+      ),
+    );
   }
 }
 

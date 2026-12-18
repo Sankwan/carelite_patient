@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/network/failure.dart';
@@ -64,15 +66,45 @@ class RecordDetailBloc extends Bloc<RecordsEvent, RecordDetailState> {
   RecordDetailBloc({
     required RecordsRepository recordsRepository,
     required Consultation consultation,
+    Stream<void>? changes,
   })  : _recordsRepository = recordsRepository,
         super(RecordDetailState(consultation: consultation)) {
     on<RecordOpened>(_onOpened);
     on<RecordsRefreshed>(
       (event, emit) => _load(state.consultation, emit),
     );
+    on<RecordFacilityChosen>(_onFacilityChosen);
+    // A lab, pharmacy or clinician moved something on while this is open.
+    _changes = changes?.listen((_) => add(const RecordsRefreshed()));
   }
 
   final RecordsRepository _recordsRepository;
+
+  StreamSubscription<void>? _changes;
+
+  @override
+  Future<void> close() {
+    _changes?.cancel();
+    return super.close();
+  }
+
+  Future<void> _onFacilityChosen(
+    RecordFacilityChosen event,
+    Emitter<RecordDetailState> emit,
+  ) async {
+    emit(state.copyWith(clearFailure: true));
+    final result = await _recordsRepository.chooseFacility(
+      kind: event.kind,
+      orderId: event.orderId,
+      facilityId: event.facilityId,
+      wider: event.wider,
+      acceptPartial: event.acceptPartial,
+    );
+    final failure = result.when<Failure?>(ok: (_) => null, err: (f) => f);
+    // Reload either way: a refusal usually means the order has moved on.
+    await _load(state.consultation, emit);
+    if (failure != null) emit(state.copyWith(failure: failure));
+  }
 
   Future<void> _onOpened(
     RecordOpened event,
